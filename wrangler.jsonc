@@ -26,6 +26,8 @@
   },
   "vars": {
     "POLAR_API": "https://api.polar.sh",
+    // Outbound's organization in Polar, as the app's Store.organizationID.
+    "POLAR_ORGANIZATION_ID": "687b5988-7a78-4642-968c-19a2d2ab3da7",
     // What the site sells: Outbound for 1 Mac, and its license key benefit (1 activation). The product is private in
     // Polar: sold only through checkouts and its link, not offered for sale in the customer portal.
     "POLAR_PRODUCT_ID": "48c826ac-6e11-4d85-9ff4-4e622d34e5b1",

@@ -17,6 +17,98 @@
     "ar": { "New": "جديد", "Changed": "تغييرات", "Fixed": "إصلاحات" }
   },
   "notes": {
+    "1.9.1": {
+      "es": [
+        "Una vez activada su clave, Outbound sigue funcionando aunque el Mac pase mucho tiempo sin conexión. Comprueba la clave más o menos una vez al día.",
+        "Una clave pegada sin conexión funciona al momento y se activa la próxima vez que el Mac tenga conexión.",
+        "Outbound ya no vuelve a pedir la clave cuando se abre al iniciar sesión antes de que el Mac tenga conexión.",
+        "Si la conexión se corta mientras se activa una clave, ya no se gasta un segundo Mac."
+      ],
+      "fr": [
+        "Une fois sa clé activée, Outbound continue de fonctionner aussi longtemps que le Mac reste hors ligne. Il vérifie la clé environ une fois par jour.",
+        "Une clé collée hors ligne fonctionne tout de suite et s'active la prochaine fois que le Mac est en ligne.",
+        "Outbound ne redemande plus sa clé quand il s'ouvre à la connexion avant que le Mac soit en ligne.",
+        "Une connexion qui coupe pendant l'activation d'une clé n'utilise plus un deuxième Mac."
+      ],
+      "de": [
+        "Sobald sein Schlüssel aktiviert ist, läuft Outbound weiter, egal wie lange der Mac offline ist. Den Schlüssel prüft es etwa einmal am Tag.",
+        "Ein Schlüssel, den du offline einfügst, gilt sofort und wird aktiviert, sobald der Mac wieder online ist.",
+        "Outbound fragt nicht mehr erneut nach seinem Schlüssel, wenn es bei der Anmeldung startet, bevor der Mac online ist.",
+        "Bricht die Verbindung ab, während ein Schlüssel aktiviert wird, belegt das keinen zweiten Mac mehr."
+      ],
+      "it": [
+        "Una volta attivata la chiave, Outbound continua a funzionare per tutto il tempo in cui il Mac resta offline. Controlla la chiave circa una volta al giorno.",
+        "Una chiave incollata offline funziona subito e viene attivata la prossima volta che il Mac è online.",
+        "Outbound non chiede più di nuovo la chiave quando si apre all'accesso prima che il Mac sia online.",
+        "Se la connessione cade mentre si attiva una chiave, non viene più occupato un secondo Mac."
+      ],
+      "pt-br": [
+        "Depois que a chave é ativada, o Outbound continua funcionando por quanto tempo o Mac ficar offline. Ele confere a chave cerca de uma vez por dia.",
+        "Uma chave colada offline funciona na hora e é ativada na próxima vez que o Mac estiver online.",
+        "O Outbound não pede mais a chave de novo quando abre no login antes de o Mac estar online.",
+        "Se a conexão cair enquanto uma chave é ativada, isso não ocupa mais um segundo Mac."
+      ],
+      "nl": [
+        "Zodra de sleutel is geactiveerd, blijft Outbound werken, hoe lang de Mac ook offline is. Het controleert de sleutel ongeveer één keer per dag.",
+        "Een sleutel die je offline plakt, werkt meteen en wordt geactiveerd zodra de Mac weer online is.",
+        "Outbound vraagt niet meer opnieuw om de sleutel als het bij het inloggen opent voordat de Mac online is.",
+        "Valt de verbinding weg terwijl een sleutel wordt geactiveerd, dan kost dat niet meer een tweede Mac."
+      ],
+      "ru": [
+        "После активации ключа Outbound продолжает работать, сколько бы Mac ни был без сети. Ключ проверяется примерно раз в день.",
+        "Ключ, вставленный без сети, работает сразу и активируется, когда Mac в следующий раз окажется в сети.",
+        "Outbound больше не просит ключ снова, если открывается при входе в систему до того, как Mac подключится к сети.",
+        "Если связь обрывается во время активации ключа, это больше не занимает второй Mac."
+      ],
+      "tr": [
+        "Anahtarı etkinleştirildikten sonra Outbound, Mac ne kadar süre çevrimdışı kalırsa kalsın çalışmaya devam eder. Anahtarı günde bir kez kadar kontrol eder.",
+        "Çevrimdışıyken yapıştırdığın bir anahtar hemen çalışır ve Mac bir sonraki çevrimiçi olduğunda etkinleştirilir.",
+        "Outbound, Mac çevrimiçi olmadan önce oturum açılışında açıldığında artık anahtarını yeniden istemiyor.",
+        "Bir anahtar etkinleştirilirken bağlantı koparsa artık ikinci bir Mac harcanmıyor."
+      ],
+      "pl": [
+        "Gdy klucz zostanie aktywowany, Outbound działa dalej, niezależnie od tego, jak długo Mac jest offline. Sprawdza klucz mniej więcej raz dziennie.",
+        "Klucz wklejony offline działa od razu i zostaje aktywowany, gdy Mac następnym razem będzie online.",
+        "Outbound nie prosi już ponownie o klucz, gdy otwiera się przy logowaniu, zanim Mac połączy się z internetem.",
+        "Zerwane połączenie podczas aktywacji klucza nie zajmuje już drugiego Maca."
+      ],
+      "ja": [
+        "キーを一度有効にすれば、Macがどれだけ長くオフラインでもOutboundは動き続けます。キーの確認は1日に1回ほどです。",
+        "オフラインで貼り付けたキーはすぐに使え、次にMacがオンラインになったときに有効になります。",
+        "Macがオンラインになる前にログイン時にOutboundが開いても、キーをもう一度求められなくなりました。",
+        "キーを有効にしている途中で接続が切れても、2台目のMacの枠を使わなくなりました。"
+      ],
+      "ko": [
+        "키를 한 번 활성화하면 Mac이 아무리 오래 오프라인이어도 Outbound가 계속 작동해요. 키 확인은 하루에 한 번쯤 해요.",
+        "오프라인일 때 붙여 넣은 키는 바로 작동하고, 다음에 Mac이 온라인이 되면 활성화돼요.",
+        "Mac이 온라인이 되기 전에 로그인할 때 Outbound가 열려도 더 이상 키를 다시 묻지 않아요.",
+        "키를 활성화하는 도중 연결이 끊겨도 더 이상 Mac 한 대분을 더 쓰지 않아요."
+      ],
+      "zh-hans": [
+        "激活码激活之后，无论 Mac 离线多久，Outbound 都会继续工作。它大约每天检查一次激活码。",
+        "离线时粘贴的激活码会立即生效，并在 Mac 下次联网时完成激活。",
+        "Mac 尚未联网时，Outbound 在登录时打开不会再要求重新输入激活码。",
+        "激活过程中连接中断，不会再多占用一台 Mac。"
+      ],
+      "zh-hant": [
+        "授權碼啟用之後，無論 Mac 離線多久，Outbound 都會繼續運作。它大約每天檢查一次授權碼。",
+        "離線時貼上的授權碼會立即生效，並在 Mac 下次連網時完成啟用。",
+        "Mac 尚未連網時，Outbound 在登入時開啟不會再要求重新輸入授權碼。",
+        "啟用過程中連線中斷，不會再多佔用一台 Mac。"
+      ],
+      "hi": [
+        "कुंजी एक बार सक्रिय हो जाने के बाद, Mac चाहे कितनी भी देर ऑफ़लाइन रहे, Outbound चलता रहता है। यह कुंजी को लगभग दिन में एक बार जाँचता है।",
+        "ऑफ़लाइन होने पर पेस्ट की गई कुंजी तुरंत चलती है और अगली बार Mac के ऑनलाइन होने पर सक्रिय हो जाती है।",
+        "Mac के ऑनलाइन होने से पहले लॉग इन पर Outbound खुलने पर अब यह दोबारा कुंजी नहीं माँगता।",
+        "कुंजी सक्रिय होते समय कनेक्शन टूटने पर अब दूसरा Mac इस्तेमाल नहीं होता।"
+      ],
+      "ar": [
+        "بعد تفعيل المفتاح، يظل Outbound يعمل مهما طالت مدة بقاء جهاز Mac دون اتصال. ويتحقق من المفتاح مرة في اليوم تقريبًا.",
+        "المفتاح الذي تلصقه دون اتصال يعمل فورًا، ويُفعَّل في المرة التالية التي يتصل فيها جهاز Mac بالإنترنت.",
+        "لم يعد Outbound يطلب مفتاحه مرة أخرى عندما يُفتح عند تسجيل الدخول قبل اتصال جهاز Mac بالإنترنت.",
+        "انقطاع الاتصال أثناء تفعيل مفتاح لم يعد يستهلك جهاز Mac ثانيًا."
+      ]
+    },
     "1.9": {
       "es": [
         "Ajustes se abre en su propia ventana, como Ajustes del Sistema, con las nuevas secciones Vuelo y Lugares.",

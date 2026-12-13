@@ -31,7 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var activation: ActivationWindow?
     private var gpu: GPU!
     private var updates: Updates!
-    private var licenseTimer: Timer?
     private var settings: SettingsWindowController?
     private var stillsWereOn = false
     /// Whether the preferences have been applied once, at launch, when changes take effect at once rather than easing.
@@ -134,13 +133,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         license.onChange = { [weak self] unlocked in self?.licenseChanged(unlocked) }
-        if !license.unlocks {
+        license.startCheckingIn()
+        if license.awaitsCheck {
+            // Only lapsed for want of a check, which usually comes as soon as the network is up.
+            Task { [weak self] in
+                await self?.license.checkBeforeAsking()
+                guard let self, !license.unlocks else { return }
+                showActivation()
+                license.resumePurchase()
+            }
+        } else if !license.unlocks {
             showActivation()
             license.resumePurchase()
-        }
-        Task { await license.refresh() }
-        licenseTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.license.refresh() }
         }
         // Back from the browser after paying: ask about the purchase now rather than at the next tick.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,

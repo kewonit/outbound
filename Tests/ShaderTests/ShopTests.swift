@@ -64,7 +64,7 @@ struct ShopTests {
         var polar = Polar()
         polar.session = Stub.session
         do {
-            _ = try await polar.activate(key: "OUTBOUND-TEST", label: "Test Mac")
+            _ = try await polar.activate(key: "OUTBOUND-TEST", label: "Test Mac", mac: "code")
             return nil
         } catch {
             return error
@@ -108,10 +108,14 @@ struct ShopTests {
         Stub.reply = (200, #"{"id":"act_1","license_key":{"expires_at":null}}"#)
         var polar = Polar()
         polar.session = Stub.session
-        let record = try await polar.activate(key: "OUTBOUND-TEST", label: "Test Mac")
+        let record = try await polar.activate(key: "OUTBOUND-TEST", label: "Test Mac", mac: "code")
         #expect(record.activationID == "act_1")
         let asked = try #require(Stub.asked.last)
         #expect(asked.url?.path() == "/v1/customer-portal/license-keys/activate")
+        // The Mac's code goes with the activation, so this Mac can find it again.
+        let body = try #require(try JSONSerialization.jsonObject(with: asked.body) as? [String: Any])
+        #expect(body["meta"] as? [String: String] == ["mac": "code"])
+        #expect(body["label"] as? String == "Test Mac")
     }
 }
 
