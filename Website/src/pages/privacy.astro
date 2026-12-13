@@ -10,7 +10,7 @@ import Topbar from "../components/Topbar.astro";
   <div class="wrap-narrow prose legal">
     <h1>Privacy.</h1>
     <p class="lede">The app has no account and no analytics. The painting happens on your Mac. This policy says exactly what Outbound and this website do with personal data, who handles it, and what you can ask of us.</p>
-    <p class="updated">Last updated 24 November 2026</p>
+    <p class="updated">Last updated 13 December 2026</p>
 
     <nav class="contents" aria-label="On this page">
       <a href="#who">1. Who we are</a>
@@ -64,8 +64,9 @@ import Topbar from "../components/Topbar.astro";
     <h3>The license check</h3>
     <ul>
       <li>When you buy from the app, it asks this website to start a checkout, then fetches your key once you've paid. The website keeps nothing about you.</li>
-      <li>When you unlock Outbound, it sends your license key and your Mac's name to Polar, the store that sells it, so the key can count which Macs use it.</li>
-      <li>About every two weeks it asks Polar whether the key is still active. Offline is fine for a month.</li>
+      <li>When you unlock Outbound, it sends your license key, your Mac's name and a code for your Mac to Polar, the store that sells it, so the key can count which Macs use it. The code is made from your key and your Mac's hardware ID, and can't be turned back into either.</li>
+      <li>So that one Mac never uses up two of a key's places, the app may also send this website your key and that code, and get back which places are already this Mac's. The website keeps nothing.</li>
+      <li>About once a day, when you're online, it asks Polar whether the key is still active. Once a key has worked, Outbound keeps working offline. A key entered while offline works for up to a month, until Outbound can reach Polar.</li>
       <li>Deactivating in Settings tells Polar to free that Mac's place.</li>
     </ul>
     <h3>Updates</h3>

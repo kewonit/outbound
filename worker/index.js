@@ -14,6 +14,8 @@
 //                                      { status: "ready", key, email, paid } or { status: "pending" | "open" | ... }.
 //                                      paid is what the buyer paid before tax, { amount, currency }, for counting
 //                                      sales.
+//   POST /api/activations { key, mac } The ids of the key's activations made on one Mac, by the code the app keeps
+//                                      in each activation's meta: { activations: [id, ...] }.
 //   POST /api/waitlist { email, platform, lang }
 //                                      Puts an address down for one email when Outbound comes to Windows or
 //                                      iPhone: { ok: true }, the same whether or not it was already there.
@@ -27,6 +29,10 @@
 // named for the first of them (worker/supabase.sql). Everything else comes from vars in wrangler.jsonc.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A license key as the app sends it, cleaned: a prefix and a UUID in capitals. And the app's code for a Mac and a key,
+// a SHA-256 in hex.
+const KEY = /^(?:[A-Z0-9]{1,32}-)?[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
+const MAC = /^[0-9a-f]{64}$/;
 // A checkout id keeps working as a way back to its key for a month, then only the customer portal does.
 const CLAIM_WINDOW = 30 * 24 * 3600 * 1000;
 // Pinned here, where it is easy to move on, rather than in the app.
@@ -94,6 +100,7 @@ export default {
     try {
       if (url.pathname === "/api/checkout") return await checkout(request, env);
       if (url.pathname === "/api/license") return await license(request, env);
+      if (url.pathname === "/api/activations") return await activations(request, env);
       if (url.pathname === "/api/waitlist") return await waitlist(request, env, url);
       if (url.pathname === "/api/feedback") return await feedback(request, env, url);
       return reply({ error: "Not found." }, 404);
@@ -395,6 +402,36 @@ async function license(request, env) {
   if (!key || key.status !== "granted") return reply({ status: "pending" });
   return reply({ status: "ready", key: key.key, email: mask(order.customer?.email ?? checkout.customer_email),
     paid: paid(order) });
+}
+
+// Which of a key's activations one Mac made, so the app can keep one and give back the rest: a Mac that activated again
+// after a reply was lost on its way back, or after losing its keychain, would otherwise hold two of the key's places.
+// Polar lists a key's activations only to the organization token, and finds a key by its text only through the public
+// check, which also proves it is one of Outbound's. Knowing the key is enough, as for Polar's own public endpoints, and
+// the answer holds only ids that the same key can already deactivate.
+async function activations(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const key = typeof body?.key === "string" ? body.key : "";
+  const mac = typeof body?.mac === "string" ? body.mac : "";
+  if (!KEY.test(key) || !MAC.test(mac)) return reply({ error: "That isn't a key." }, 400);
+  if (!(await allowed(env.LOOKUPS, request.headers.get("CF-Connecting-IP") ?? "unknown"))) {
+    return reply({ error: "Too many tries. Wait a minute." }, 429);
+  }
+  const checked = await fetch(env.POLAR_API + "/v1/customer-portal/license-keys/validate", {
+    method: "POST",
+    headers: { "Polar-Version": POLAR_VERSION, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ key, organization_id: env.POLAR_ORGANIZATION_ID }),
+  });
+  if (checked.status === 404 || checked.status === 422) return reply({ error: "Unknown key." }, 404);
+  if (!checked.ok) throw new Error(`Polar POST /v1/customer-portal/license-keys/validate answered ${checked.status}`);
+  const found = await checked.json();
+  if (typeof found?.id !== "string" || !UUID.test(found.id)) throw new Error("Polar's check gave no key id");
+  const held = await polar(env, `/v1/license-keys/${found.id}`);
+  if (!held) return reply({ error: "Unknown key." }, 404);
+  const ids = (Array.isArray(held.activations) ? held.activations : [])
+    .filter((activation) => activation?.meta?.mac === mac && typeof activation.id === "string")
+    .map((activation) => activation.id);
+  return reply({ activations: ids });
 }
 
 // The waitlist page's form: one email when Outbound comes to Windows or iPhone. The answer never says whether an
