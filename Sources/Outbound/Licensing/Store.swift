@@ -269,7 +269,13 @@ enum MacCode {
 
 /// Keeps the activated license in the login keychain.
 enum LicenseKeychain {
-    private static let service = "app.outbound.Outbound.license"
+    private static var service: String {
+        #if DEBUG
+        // OUTBOUND_KEYCHAIN=name keeps a development run's license apart from the one this Mac really uses.
+        if let name = ProcessInfo.processInfo.environment["OUTBOUND_KEYCHAIN"], !name.isEmpty { return name }
+        #endif
+        return "app.outbound.Outbound.license"
+    }
 
     static func load() -> LicenseRecord? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
