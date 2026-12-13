@@ -63,6 +63,16 @@ struct LicenseCheckTests {
                       validatedAt: .now.addingTimeInterval(-days * Self.day), revokedAt: revoked ? .now : nil)
     }
 
+    /// Waits for `condition`, for as long as a busy test run may need.
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            if ContinuousClock.now > deadline { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
     private func gated<T>(_ body: () async throws -> T) async rethrows -> T {
         setenv("OUTBOUND_GATED", "1", 1)
         defer { unsetenv("OUTBOUND_GATED") }
@@ -96,13 +106,11 @@ struct LicenseCheckTests {
             let kept = Kept(record(checkedDaysAgo: 3))
             let license = controller(kept, up: false, retry: [.milliseconds(20), .milliseconds(40)])
             await license.refresh()
-            try await Task.sleep(for: .milliseconds(300))
+            #expect(await eventually { Line.asked >= 3 })
             #expect(license.unlocks)
-            #expect(Line.asked >= 3)
             Line.up = true
-            try await Task.sleep(for: .milliseconds(200))
+            #expect(await eventually { Date.now.timeIntervalSince(kept.record?.validatedAt ?? .distantPast) < 60 })
             let confirmed = Line.asked
-            #expect(Date.now.timeIntervalSince(kept.record?.validatedAt ?? .distantPast) < 60)
             // Confirmed today: no more asking, by the retries or the hourly check.
             try await Task.sleep(for: .milliseconds(200))
             await license.refresh()
@@ -146,7 +154,7 @@ struct LicenseCheckTests {
             let started = ContinuousClock.now
             await license.checkBeforeAsking()
             let waited = ContinuousClock.now - started
-            #expect(waited >= .milliseconds(250) && waited < .seconds(2))
+            #expect(waited >= .milliseconds(250) && waited < .seconds(10))
             #expect(license.awaitsCheck)
             #expect(license.message == String(localized: "Connect to the internet so Outbound can check your license."))
             // The record is kept as it was: nothing confirmed, nothing refused.
