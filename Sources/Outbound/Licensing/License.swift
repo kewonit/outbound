@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Network
 import OutboundCore
 
 /// Whether this copy may fly. Release builds need a license key bought from the store; builds made for
@@ -50,10 +51,39 @@ final class LicenseController: ObservableObject {
     private var pending: (checkout: UUID, started: Date, url: URL?)?
     private static let pendingKey = "pendingCheckout"
 
-    init() {
-        let saved = LicenseKeychain.load()
+    /// Where the license is kept between launches.
+    struct Vault: Sendable {
+        var load: @Sendable () -> LicenseRecord?
+        var save: @Sendable (LicenseRecord) -> Bool
+        var delete: @Sendable () -> Void
+
+        static let keychain = Vault(load: LicenseKeychain.load, save: LicenseKeychain.save, delete: LicenseKeychain.delete)
+    }
+
+    private let polar: Polar
+    private let vault: Vault
+
+    /// After a check that couldn't reach the store, how long until the next, by how many have failed in a row.
+    var retryDelays: [Duration] = [.seconds(5), .seconds(15), .seconds(60), .seconds(300), .seconds(1800)]
+    /// How long a key that only went too long without a check waits for one at launch before Outbound asks for it.
+    var launchPatience: Duration = .seconds(30)
+    private var failedChecks = 0
+    private var retry: Task<Void, Never>?
+    private var checking = false
+    private var checkTimer: Timer?
+    private var network: NWPathMonitor?
+
+    init(polar: Polar = Polar(), vault: Vault = .keychain) {
+        self.polar = polar
+        self.vault = vault
+        let saved = vault.load()
         record = saved
         status = LicenseStatus(saved)
+    }
+
+    /// Kept, never refused by the store, and locked only because it went too long without a check.
+    var awaitsCheck: Bool {
+        !unlocks && record != nil && record?.revokedAt == nil
     }
 
     var unlocks: Bool {
@@ -89,13 +119,13 @@ final class LicenseController: ObservableObject {
         let previous = record
         // The same key pasted again, say after a long time offline: confirm this Mac's activation rather than
         // taking another of the key's activations.
-        if let previous, previous.key == key, let confirmed = try? await Polar().validate(previous) {
+        if let previous, previous.key == key, let confirmed = try? await polar.validate(previous) {
             store(confirmed)
             return
         }
         // A different key replaces the old one, so give its activation back first.
-        if let previous, previous.key != key { try? await Polar().deactivate(previous) }
-        store(try await Polar().activate(key: key, label: macName))
+        if let previous, previous.key != key { try? await polar.deactivate(previous) }
+        store(try await polar.activate(key: key, label: macName))
     }
 
     // MARK: - Buying
@@ -225,18 +255,53 @@ final class LicenseController: ObservableObject {
 
     // MARK: - Checking in
 
-    /// Confirms the key with the store now and then. Offline is forgiven until the grace period runs out.
+    /// Checks the key at launch, every hour while running, whenever the network comes back, and soon again after a
+    /// check that couldn't reach the store. Opened at login, Outbound's first check comes before the network is up;
+    /// with the next one six hours away, a Mac shut down every evening never confirmed its key, and after thirty days
+    /// asked for it again while saying it couldn't connect.
+    func startCheckingIn() {
+        Task { await refresh() }
+        checkTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.refresh() }
+        }
+        let network = NWPathMonitor()
+        network.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in await self?.refresh() }
+        }
+        network.start(queue: .main)
+        self.network = network
+    }
+
+    /// Gives a key that only went too long without a check the time to get one, as at login while the network comes
+    /// up, before Outbound asks for it again.
+    func checkBeforeAsking() async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + launchPatience
+        while awaitsCheck, clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    /// Confirms the key with the store once a day. Offline is forgiven until the grace period runs out.
     func refresh() async {
         // Time passes while the app runs, so the status ages too.
         update(LicenseStatus(record))
-        guard let record, !busy, status != .valid || Date.now.timeIntervalSince(record.validatedAt) > 24 * 3600
+        guard let record, !busy, !checking,
+              status != .valid || Date.now.timeIntervalSince(record.validatedAt) > 24 * 3600
         else { return }
+        checking = true
+        defer { checking = false }
         do {
-            let confirmed = try await Polar().validate(record)
+            let confirmed = try await polar.validate(record)
+            failedChecks = 0
+            retry?.cancel()
             // Something else, an activation or a deactivation, may have changed the license while this was out.
             guard self.record == record else { return }
             store(confirmed)
         } catch Polar.Failure.noLongerActive, Polar.Failure.unknownKey {
+            failedChecks = 0
+            retry?.cancel()
             guard self.record == record else { return }
             // Kept rather than deleted, so a mistaken answer is undone by the next good check.
             var revoked = record
@@ -245,6 +310,19 @@ final class LicenseController: ObservableObject {
             message = String(localized: "Your license is no longer active.")
         } catch {
             if status == .lapsed { message = String(localized: "Connect to the internet so Outbound can check your license.") }
+            retryLater()
+        }
+    }
+
+    private func retryLater() {
+        guard !retryDelays.isEmpty else { return }
+        let delay = retryDelays[min(failedChecks, retryDelays.count - 1)]
+        failedChecks += 1
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.refresh()
         }
     }
 
@@ -253,13 +331,13 @@ final class LicenseController: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            try await Polar().deactivate(record)
+            try await polar.deactivate(record)
             forget()
         } catch Polar.Failure.noLongerActive, Polar.Failure.unknownKey {
             // The store says it holds nothing of this key to free any more. Were that answer mistaken, the store would
             // go on counting this Mac with nothing kept here to free it, so the key goes only once a check agrees.
             do {
-                let confirmed = try await Polar().validate(record)
+                let confirmed = try await polar.validate(record)
                 guard self.record == record else { return }
                 store(confirmed)
                 fail(Polar.Failure.server(404))
@@ -276,7 +354,7 @@ final class LicenseController: ObservableObject {
 
     private func store(_ record: LicenseRecord, keepMessage: Bool = false) {
         self.record = record
-        let saved = LicenseKeychain.save(record)
+        let saved = vault.save(record)
         if !keepMessage {
             message = saved ? nil
                 : String(localized: "Couldn't save your license. You may be asked for it again.")
@@ -286,7 +364,7 @@ final class LicenseController: ObservableObject {
 
     private func forget() {
         record = nil
-        LicenseKeychain.delete()
+        vault.delete()
         update(.unlicensed)
     }
 
