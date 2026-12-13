@@ -487,6 +487,58 @@ struct LicenseCheckTests {
         }
     }
 
+    @Test func aKeyRefusedYesterdayIsCheckedBeforeTheWindowOpens() async {
+        await gated {
+            var refused = activated(key, daysAgo: 3)
+            refused.revokedAt = .now.addingTimeInterval(-2 * day)
+            // Polar was wrong, or the refund was undone: the painting comes back and no window opens.
+            let kept = Kept(refused)
+            let license = controller(kept)
+            #expect(!license.unlocks)
+            #expect(license.awaitsCheck)
+            await license.refresh()
+            #expect(license.unlocks)
+            #expect(!license.awaitsCheck)
+            #expect(kept.record?.revokedAt == nil)
+            // Still refused: the window opens once, already saying why.
+            let still = Kept(refused)
+            Fake.keys[key]?.revoked = true
+            let locked = controller(still)
+            #expect(locked.awaitsCheck)
+            await locked.refresh()
+            #expect(!locked.awaitsCheck)
+            #expect(locked.message == String(localized: "Your license is no longer active."))
+        }
+    }
+
+    @Test func aKeyRefusedWithinADayOpensTheWindowAtOnce() async {
+        await gated {
+            var refused = activated(key, daysAgo: 3)
+            refused.revokedAt = .now.addingTimeInterval(-3600)
+            let license = controller(Kept(refused))
+            #expect(!license.awaitsCheck)
+            let started = ContinuousClock.now
+            await license.checkBeforeAsking()
+            #expect(ContinuousClock.now - started < .milliseconds(100))
+            #expect(polarCalls == 0)
+        }
+    }
+
+    @Test func anExpiredKeyOpensTheWindowAsSoonAsItHasBeenChecked() async {
+        await gated {
+            var record = activated(key, daysAgo: 2)
+            record.expiresAt = .now.addingTimeInterval(-3 * day)
+            Fake.keys[key]?.expires = ISO8601DateFormatter().string(from: record.expiresAt!)
+            let license = controller(Kept(record), patience: .seconds(20))
+            #expect(license.awaitsCheck)
+            await license.refresh()
+            let started = ContinuousClock.now
+            await license.checkBeforeAsking()
+            #expect(ContinuousClock.now - started < .milliseconds(100))
+            #expect(!license.unlocks)
+        }
+    }
+
     @Test func withNoNetworkAtAllTheKeyIsAskedForAfterAWhile() async {
         await gated {
             let kept = Kept(LicenseRecord(key: key, activationID: "", validatedAt: .now.addingTimeInterval(-40 * day)))

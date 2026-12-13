@@ -88,10 +88,12 @@ final class LicenseController: ObservableObject {
         status = LicenseStatus(saved)
     }
 
-    /// Kept, never refused by the store, and locked only for want of a check: a key pasted offline that went past its
-    /// grace period without being activated.
+    /// Locked, with a check of the key due that may unlock it: a key pasted offline that went past its grace period
+    /// without being activated, or one the store refused more than a day ago. The window waits for that check, so it
+    /// never opens only to close again, or to grow the store's answer a moment later.
     var awaitsCheck: Bool {
-        !unlocks && record != nil && record?.revokedAt == nil
+        guard !unlocks, let record else { return false }
+        return isDue(record)
     }
 
     var unlocks: Bool {
@@ -392,7 +394,7 @@ final class LicenseController: ObservableObject {
         let clock = ContinuousClock()
         let deadline = clock.now + launchPatience
         while awaitsCheck, clock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 
