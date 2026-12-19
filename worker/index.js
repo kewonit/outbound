@@ -7,17 +7,21 @@
 //                                      With ?from=appstore, as the Mac App Store copy opens them, without any way
 //                                      to buy or download it here (forAppStore).
 //   GET  /buy[?currency=usd]           On to a new Polar checkout for Outbound, in that money, or in dollars.
-//   GET  /download                     The newest disk image, Outbound-v1.0.dmg and so on, from GitHub.
+//   GET  /download                     On to the newest disk image, /download/Outbound-v1.0.dmg and so on.
+//   GET  /download/Outbound-v1.0.dmg   That version's disk image, or its .zip, from the site's own storage.
 //   POST /api/checkout                 A new Polar checkout for Outbound, in the buyer's money: { id, url, expires_at }.
 //   POST /api/license { checkout }     That checkout's license key once it is paid:
 //                                      { status: "ready", key, email, paid } or { status: "pending" | "open" | ... }.
 //                                      paid is what the buyer paid before tax, { amount, currency }, for counting
 //                                      sales.
+//   POST /api/activations { key, mac } The ids of the key's activations made on one Mac, by the code the app keeps
+//                                      in each activation's meta: { activations: [id, ...] }.
 //   POST /api/waitlist { email, platform, lang }
 //                                      Puts an address down for one email when Outbound comes to Windows or
 //                                      iPhone: { ok: true }, the same whether or not it was already there.
 //   POST /api/feedback { message, email?, lang, app? }
 //                                      Keeps a message from the feedback page: { ok: true }.
+//   GET/POST /ingest/...               PostHog, through the site's own address (posthog below).
 //
 // POLAR_ACCESS_TOKEN is a secret: a Polar organization token with checkouts:read, checkouts:write,
 // orders:read, benefits:read and license_keys:read. The waitlist and feedback need three more: SUPABASE_URL,
@@ -25,6 +29,10 @@
 // named for the first of them (worker/supabase.sql). Everything else comes from vars in wrangler.jsonc.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A license key as the app sends it, cleaned: a prefix and a UUID in capitals. And the app's code for a Mac and a key,
+// a SHA-256 in hex.
+const KEY = /^(?:[A-Z0-9]{1,32}-)?[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
+const MAC = /^[0-9a-f]{64}$/;
 // A checkout id keeps working as a way back to its key for a month, then only the customer portal does.
 const CLAIM_WINDOW = 30 * 24 * 3600 * 1000;
 // Pinned here, where it is easy to move on, rather than in the app.
@@ -42,6 +50,9 @@ const MESSAGE_LIMIT = 2000;
 const VERSION = /^\d{1,3}(\.\d{1,3}){0,2}$/;
 // The app's line about how the painting runs on that Mac: chip, macOS, holds, GPU errors and cost.
 const DIAG = /^[A-Za-z0-9 =:,._-]{1,160}$/;
+// What a release puts up for download: its disk image and its zip, by version. scripts/release.sh makes versions like
+// 1.9 and 1.9.1; a name of any other version still finds its GitHub release.
+const RELEASE_FILE = /^Outbound-v(\d[\w.-]{0,30})\.(dmg|zip)$/;
 // Outbound's price in the visitor's own money, in the countries most buyers come from, as Cloudflare places them:
 // the currency its checkout charges, and how the pages write the price. The Outbound product in Polar needs a price
 // of that amount in each currency. Everywhere else, and for anyone who asks for dollars, it's $4.99. Turkish pages
@@ -77,16 +88,19 @@ const PRICES = {
 const PRICE_OR_DOLLARS = /(<a\b[^>]*\sdata-dollars\b[^>]*>)([\s\S]*?<\/a>)|\$4\.99(?![\d.,])/g;
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === "/download") return download(request, env);
+    if (url.pathname === "/download") return newest(request, env);
+    if (url.pathname.startsWith("/download/")) return download(request, env, ctx, url);
     if (url.pathname === "/buy") return buy(request, env, url);
+    if (url.pathname.startsWith("/ingest/")) return posthog(request, url);
     if (TRANSLATED.has(url.pathname)) return forAppStore(url, await page(request, env, url));
     if (!url.pathname.startsWith("/api/")) return forAppStore(url, await priced(request, env));
     if (request.method !== "POST") return reply({ error: "Use POST." }, 405);
     try {
       if (url.pathname === "/api/checkout") return await checkout(request, env);
       if (url.pathname === "/api/license") return await license(request, env);
+      if (url.pathname === "/api/activations") return await activations(request, env);
       if (url.pathname === "/api/waitlist") return await waitlist(request, env, url);
       if (url.pathname === "/api/feedback") return await feedback(request, env, url);
       return reply({ error: "Not found." }, 404);
@@ -98,15 +112,129 @@ export default {
   },
 };
 
-// The newest disk image, read from the site's own update feed, which scripts/release.sh writes once the release
+// PostHog, which the loader (Website/lib/loader.mjs) starts on outbound.edbn.me, sends its events and fetches its
+// scripts through /ingest on the site's own address, so blockers that match PostHog's own hosts don't drop them.
+// Only the headers PostHog needs go on, with the visitor's IP for the rough location (the project drops the IP).
+const POSTHOG_API = "https://us.i.posthog.com";
+const POSTHOG_ASSETS = "https://us-assets.i.posthog.com";
+const POSTHOG_REQUEST_HEADERS = ["content-type", "user-agent", "accept"];
+// Encoding and length stay behind: fetch has already decoded the body.
+const POSTHOG_RESPONSE_HEADERS = ["content-type", "cache-control", "etag", "vary"];
+
+async function posthog(request, url) {
+  if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "POST") {
+    return new Response(null, { status: 405 });
+  }
+  // The path keeps its trailing slash (/e/, /flags/), which PostHog expects.
+  const path = url.pathname.slice("/ingest".length);
+  const host = path.startsWith("/static/") || path.startsWith("/array/") ? POSTHOG_ASSETS : POSTHOG_API;
+  const headers = new Headers();
+  for (const name of POSTHOG_REQUEST_HEADERS) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  const ip = request.headers.get("cf-connecting-ip");
+  if (ip) headers.set("x-forwarded-for", ip);
+  let upstream;
+  try {
+    upstream = await fetch(new URL(`${path}${url.search}`, host), {
+      method: request.method,
+      headers,
+      body: request.method === "POST" ? await request.arrayBuffer() : undefined,
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return new Response(null, { status: 502 });
+  }
+  const answer = new Headers({ "X-Content-Type-Options": "nosniff" });
+  for (const name of POSTHOG_RESPONSE_HEADERS) {
+    const value = upstream.headers.get(name);
+    if (value) answer.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: answer });
+}
+
+// The newest disk image is the first in the site's own update feed, which scripts/release.sh writes once the release
 // is up. No call to GitHub's API, whose limits shared addresses run into. Before any release, the releases page.
-async function download(request, env) {
+async function newest(request, env) {
   const feed = await env.ASSETS.fetch(new Request(new URL("/appcast.xml", request.url)));
-  const match = (await feed.text()).match(/<enclosure url="(https:\/\/github\.com\/kewonit\/outbound\/[^"]+\.dmg)"/);
-  return new Response(null, {
-    status: 302,
-    headers: { Location: match ? match[1] : "https://github.com/kewonit/outbound/releases/latest", "Cache-Control": "no-store" },
+  const match = (await feed.text()).match(/<enclosure url="[^"]*\/(Outbound-v[\w.-]+\.dmg)"/);
+  return redirect(match ? `/download/${match[1]}` : "https://github.com/kewonit/outbound/releases/latest");
+}
+
+// A release's disk image or zip, from the site's own storage on Cloudflare (DOWNLOADS, in R2), which
+// scripts/release.sh fills. GitHub sent them slowly, at times about 20 KB a second, to the app's updates as well.
+// Once sent whole, a file is kept for a day in the cache where it was asked for. A download resumed part way gets the
+// rest, from the cache or from storage. A file that isn't in storage, or storage that fails, sends the download on to
+// the file's GitHub release.
+async function download(request, env, ctx, url) {
+  const name = url.pathname.slice("/download/".length);
+  const release = name.match(RELEASE_FILE);
+  if (!release) return env.ASSETS.fetch(request);
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+  const github = `https://github.com/kewonit/outbound/releases/download/v${release[1]}/${name}`;
+  const key = new Request(`${url.origin}${url.pathname}`, request);
+  const part = request.method === "GET" && request.headers.has("Range");
+  if (request.method === "GET") {
+    // The cache failing is no reason to skip storage.
+    const kept = await caches.default.match(key).catch(() => null);
+    if (kept) return kept;
+  }
+  let file;
+  try {
+    if (request.method === "HEAD") {
+      file = await env.DOWNLOADS.head(name);
+    } else if (part) {
+      // A range storage can't serve, past the end or in several pieces, gets the whole file instead. So does a
+      // download resumed on a file that has changed since it began.
+      file = await env.DOWNLOADS.get(name, { range: request.headers }).catch(() => undefined);
+      const since = request.headers.get("If-Range");
+      if (file?.range && since && since !== file.httpEtag) {
+        file.body?.cancel();
+        file = undefined;
+      }
+      if (file === undefined) file = await env.DOWNLOADS.get(name);
+    } else {
+      file = await env.DOWNLOADS.get(name);
+    }
+  } catch (error) {
+    console.error(`/download/${name}: ${error.message}`);
+    return redirect(github);
+  }
+  if (!file) return redirect(github);
+  const headers = new Headers({
+    "Content-Type": release[2] === "dmg" ? "application/x-apple-diskimage" : "application/zip",
+    "Content-Disposition": `attachment; filename="${name}"`,
+    "Content-Length": String(file.size),
+    "Accept-Ranges": "bytes",
+    // Only a day, in case a file ever has to be replaced, though scripts/release.sh never replaces one already offered.
+    "Cache-Control": "public, max-age=86400",
+    ETag: file.httpEtag,
+    // As every page has (Website/public/_headers, which reaches only the files the site serves itself).
+    "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+    "X-Content-Type-Options": "nosniff",
   });
+  if (!file.body) return new Response(null, { headers });
+  const [first, last] = file.range ? span(file.range, file.size) : [0, file.size - 1];
+  if (first > 0 || last < file.size - 1) {
+    headers.set("Content-Range", `bytes ${first}-${last}/${file.size}`);
+    headers.set("Content-Length", String(last - first + 1));
+    return new Response(file.body, { status: 206, headers });
+  }
+  const response = new Response(file.body, { headers });
+  // A plain download fills the cache; one that asked for a part and got the whole file is left out of it.
+  if (!part) ctx.waitUntil(caches.default.put(key, response.clone()).catch(() => {}));
+  return response;
+}
+
+// The first and last byte an R2 range covers, in a file of that size.
+function span(range, size) {
+  if (range.suffix !== undefined) return [Math.max(size - range.suffix, 0), size - 1];
+  const first = range.offset ?? 0;
+  const last = range.length === undefined ? size - 1 : first + range.length - 1;
+  return [first, Math.min(last, size - 1)];
 }
 
 // An English page, or a redirect to the same page in the visitor's language. Search engines, which send no
@@ -192,7 +320,7 @@ function preferredLanguage(request) {
 async function buy(request, env, url) {
   try {
     if (await allowed(env.CHECKOUTS, request.headers.get("CF-Connecting-IP") ?? "unknown")) {
-      const session = await newCheckout(request, env, url.searchParams.get("currency") === "usd", {
+      const session = await newCheckout(request, env, env.POLAR_PRODUCT_ID, url.searchParams.get("currency") === "usd", {
         return_url: `${url.origin}/`,
         metadata: { source: "site" },
       });
@@ -204,17 +332,20 @@ async function buy(request, env, url) {
   return redirect(env.POLAR_CHECKOUT_LINK);
 }
 
-// The app's Buy.
+// The app's Buy. It sells what that app's own buy window offers: 1 Mac from the release that asks with { macs: "1" },
+// and up to 3 Macs to 1.8.1 and every version before it, which ask with nothing.
 async function checkout(request, env) {
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   if (!(await allowed(env.CHECKOUTS, ip))) return reply({ error: "Too many checkouts. Wait a minute." }, 429);
-  const session = await newCheckout(request, env, false, { metadata: { source: "app" } });
+  const body = await request.json().catch(() => ({}));
+  const product = body?.macs === "1" ? env.POLAR_PRODUCT_ID : env.POLAR_APP_PRODUCT_ID;
+  const session = await newCheckout(request, env, product, false, { metadata: { source: "app" } });
   return reply({ id: session.id, url: session.url, expires_at: session.expires_at });
 }
 
-// A Polar checkout for Outbound in the visitor's money, or in dollars, as well when Polar won't take that money. It
-// comes back to the thank-you page. The visitor's address fills in their country.
-async function newCheckout(request, env, dollars, fields) {
+// A Polar checkout for a product of Outbound's in the visitor's money, or in dollars, as well when Polar won't take that
+// money. It comes back to the thank-you page. The visitor's address fills in their country.
+async function newCheckout(request, env, product, dollars, fields) {
   const origin = new URL(request.url).origin;
   const local = dollars ? null : PRICES[request.cf?.country]?.currency;
   const currencies = local ? [local, "usd"] : ["usd"];
@@ -223,7 +354,7 @@ async function newCheckout(request, env, dollars, fields) {
       const session = await polar(env, "/v1/checkouts/", {
         method: "POST",
         body: JSON.stringify({
-          products: [env.POLAR_PRODUCT_ID],
+          products: [product],
           currency,
           customer_ip_address: request.headers.get("CF-Connecting-IP") ?? undefined,
           success_url: `${origin}/thanks?checkout_id={CHECKOUT_ID}`,
@@ -245,9 +376,14 @@ async function license(request, env) {
   if (!UUID.test(id)) return reply({ error: "That isn't a checkout." }, 400);
   if (!(await allowed(env.LOOKUPS, id))) return reply({ status: "pending" }, 429);
 
-  // A checkout for Outbound, paid within the last month.
+  // A checkout for Outbound, paid within the last month: the site's product (1 Mac) or the app's (up to 3), each with
+  // the license key benefit it grants.
   const checkout = await polar(env, `/v1/checkouts/${id}`);
-  if (!checkout || checkout.product_id !== env.POLAR_PRODUCT_ID) return reply({ status: "unknown" }, 404);
+  const benefit = checkout && {
+    [env.POLAR_PRODUCT_ID]: env.POLAR_BENEFIT_ID,
+    [env.POLAR_APP_PRODUCT_ID]: env.POLAR_APP_BENEFIT_ID,
+  }[checkout.product_id];
+  if (!benefit) return reply({ status: "unknown" }, 404);
   if (checkout.status !== "succeeded") return reply({ status: checkout.status });
   if (Date.now() - Date.parse(checkout.created_at) > CLAIM_WINDOW) return reply({ status: "expired" });
 
@@ -258,7 +394,7 @@ async function license(request, env) {
   if (!order) return reply({ status: "pending" });
   if (order.status === "refunded") return reply({ status: "refunded" });
   const grants = await polar(env,
-    `/v1/benefits/${env.POLAR_BENEFIT_ID}/grants?customer_id=${order.customer_id}&is_granted=true&limit=100`);
+    `/v1/benefits/${benefit}/grants?customer_id=${order.customer_id}&is_granted=true&limit=100`);
   const grant = grants?.items?.find((g) => g.order_id === order.id && !g.is_revoked);
   const keyID = grant?.properties?.license_key_id;
   if (!keyID) return reply({ status: "pending" });
@@ -266,6 +402,36 @@ async function license(request, env) {
   if (!key || key.status !== "granted") return reply({ status: "pending" });
   return reply({ status: "ready", key: key.key, email: mask(order.customer?.email ?? checkout.customer_email),
     paid: paid(order) });
+}
+
+// Which of a key's activations one Mac made, so the app can keep one and give back the rest: a Mac that activated again
+// after a reply was lost on its way back, or after losing its keychain, would otherwise hold two of the key's places.
+// Polar lists a key's activations only to the organization token, and finds a key by its text only through the public
+// check, which also proves it is one of Outbound's. Knowing the key is enough, as for Polar's own public endpoints, and
+// the answer holds only ids that the same key can already deactivate.
+async function activations(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const key = typeof body?.key === "string" ? body.key : "";
+  const mac = typeof body?.mac === "string" ? body.mac : "";
+  if (!KEY.test(key) || !MAC.test(mac)) return reply({ error: "That isn't a key." }, 400);
+  if (!(await allowed(env.LOOKUPS, request.headers.get("CF-Connecting-IP") ?? "unknown"))) {
+    return reply({ error: "Too many tries. Wait a minute." }, 429);
+  }
+  const checked = await fetch(env.POLAR_API + "/v1/customer-portal/license-keys/validate", {
+    method: "POST",
+    headers: { "Polar-Version": POLAR_VERSION, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ key, organization_id: env.POLAR_ORGANIZATION_ID }),
+  });
+  if (checked.status === 404 || checked.status === 422) return reply({ error: "Unknown key." }, 404);
+  if (!checked.ok) throw new Error(`Polar POST /v1/customer-portal/license-keys/validate answered ${checked.status}`);
+  const found = await checked.json();
+  if (typeof found?.id !== "string" || !UUID.test(found.id)) throw new Error("Polar's check gave no key id");
+  const held = await polar(env, `/v1/license-keys/${found.id}`);
+  if (!held) return reply({ error: "Unknown key." }, 404);
+  const ids = (Array.isArray(held.activations) ? held.activations : [])
+    .filter((activation) => activation?.meta?.mac === mac && typeof activation.id === "string")
+    .map((activation) => activation.id);
+  return reply({ activations: ids });
 }
 
 // The waitlist page's form: one email when Outbound comes to Windows or iPhone. The answer never says whether an
